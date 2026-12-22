@@ -18,7 +18,14 @@ export function assertNever(value: never): never {
  * convertTemperature(21.5, "celsius")   // 21.5
  */
 export function convertTemperature(celsius: number, unit: TemperatureUnit): number {
-  throw new Error("Не реализовано: convertTemperature");
+  switch (unit) {
+    case "celsius":
+      return celsius;
+    case "fahrenheit":
+      return (celsius * 9) / 5 + 32;
+    default:
+      return assertNever(unit);
+  }
 }
 
 /**
@@ -32,7 +39,12 @@ export function convertTemperature(celsius: number, unit: TemperatureUnit): numb
  * formatTemperature(NaN)               // "нет данных"
  */
 export function formatTemperature(celsius: number, unit: TemperatureUnit = "celsius"): string {
-  throw new Error("Не реализовано: formatTemperature");
+  const rounded = Math.round(convertTemperature(celsius, unit));
+  if (!Number.isFinite(rounded)) return "нет данных";
+
+  const sign = rounded > 0 ? "+" : "";
+  const symbol = unit === "celsius" ? "°C" : "°F";
+  return `${sign}${rounded} ${symbol}`;
 }
 
 /**
@@ -45,7 +57,8 @@ export function formatTemperature(celsius: number, unit: TemperatureUnit = "cels
  * formatPrecipitation(undefined) // "нет данных"
  */
 export function formatPrecipitation(mm: number | null | undefined): string {
-  throw new Error("Не реализовано: formatPrecipitation");
+  if (mm === null || mm === undefined) return "нет данных";
+  return mm === 0 ? "без осадков" : `${mm} мм`;
 }
 
 /**
@@ -68,7 +81,10 @@ export function formatPrecipitation(mm: number | null | undefined): string {
  * Номер сектора — Math.round(угол / 45) % 8.
  */
 export function windDirection(degrees: number): Compass {
-  throw new Error("Не реализовано: windDirection");
+  const directions: Compass[] = ["С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ"];
+  const angle = ((degrees % 360) + 360) % 360;
+  const sector = Math.round(angle / 45) % 8;
+  return directions[sector];
 }
 
 /**
@@ -80,7 +96,9 @@ export function windDirection(degrees: number): Compass {
  * formatWind(0.3, 90)  // "штиль"
  */
 export function formatWind(speed: number, degrees: number): string {
-  throw new Error("Не реализовано: formatWind");
+  const rounded = Math.round(speed);
+  if (rounded === 0) return "штиль";
+  return `${rounded} м/с, ${windDirection(degrees)}`;
 }
 
 /**
@@ -97,7 +115,22 @@ export function formatWind(speed: number, degrees: number): string {
  *   всё прочее               → "?"
  */
 export function conditionIcon(id: number): string {
-  throw new Error("Не реализовано: conditionIcon");
+  switch (Math.floor(id / 100)) {
+    case 2:
+      return "⚡";
+    case 3:
+      return "💧";
+    case 5:
+      return "☔";
+    case 6:
+      return "❄";
+    case 7:
+      return "🌫";
+    case 8:
+      return id === 800 ? "☀" : "☁";
+    default:
+      return "?";
+  }
 }
 
 /**
@@ -114,7 +147,13 @@ export function conditionIcon(id: number): string {
  * parseCoordinate("91", "longitude")     // 91
  */
 export function parseCoordinate(input: string, kind: "latitude" | "longitude"): number | undefined {
-  throw new Error("Не реализовано: parseCoordinate");
+  const text = input.trim().replace(",", ".");
+  if (text === "") return undefined;
+
+  const value = Number(text);
+  const limit = kind === "latitude" ? 90 : 180;
+  if (!Number.isFinite(value) || Math.abs(value) > limit) return undefined;
+  return value;
 }
 
 /**
@@ -126,5 +165,8 @@ export function parseCoordinate(input: string, kind: "latitude" | "longitude"): 
  * parseCoordinates("55.75", "abc")   // undefined
  */
 export function parseCoordinates(latitude: string, longitude: string): Coordinates | undefined {
-  throw new Error("Не реализовано: parseCoordinates");
+  const lat = parseCoordinate(latitude, "latitude");
+  const lon = parseCoordinate(longitude, "longitude");
+  if (lat === undefined || lon === undefined) return undefined;
+  return [lat, lon];
 }
