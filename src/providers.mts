@@ -18,17 +18,19 @@ export class OpenWeatherProvider implements WeatherProvider {
 
   /** searchCity + таймаут; если город не найден — CityNotFoundError(name). */
   async findCity(name: string): Promise<City> {
-    throw new Error("Не реализовано: OpenWeatherProvider.findCity");
+    const city = await withTimeout(searchCity(name, this.apiKey), this.timeoutMs);
+    if (!city) throw new CityNotFoundError(name);
+    return city;
   }
 
   /** fetchCurrent + таймаут. */
   getCurrent(city: City): Promise<CurrentWeather> {
-    throw new Error("Не реализовано: OpenWeatherProvider.getCurrent");
+    return withTimeout(fetchCurrent(city, this.apiKey), this.timeoutMs);
   }
 
   /** fetchForecast + таймаут. */
   getForecast(city: City): Promise<DayForecast[]> {
-    throw new Error("Не реализовано: OpenWeatherProvider.getForecast");
+    return withTimeout(fetchForecast(city, this.apiKey), this.timeoutMs);
   }
 }
 
@@ -49,7 +51,10 @@ export class FixtureProvider implements WeatherProvider {
    * Не нашёл — CityNotFoundError(name).
    */
   async findCity(name: string): Promise<City> {
-    throw new Error("Не реализовано: FixtureProvider.findCity");
+    const query = name.trim().toLowerCase();
+    const entry = this.entries.find((item) => item.city.name.trim().toLowerCase() === query);
+    if (!entry) throw new CityNotFoundError(name);
+    return entry.city;
   }
 
   /**
@@ -58,15 +63,19 @@ export class FixtureProvider implements WeatherProvider {
    * Если записи нет — new Error("Нет данных для этого города").
    */
   async getCurrent(city: City): Promise<CurrentWeather> {
-    throw new Error("Не реализовано: FixtureProvider.getCurrent");
+    return toCurrentWeather(this.findEntry(city).current);
   }
 
   /** То же для прогноза: forecast → groupByDay. */
   async getForecast(city: City): Promise<DayForecast[]> {
-    throw new Error("Не реализовано: FixtureProvider.getForecast");
+    return groupByDay(this.findEntry(city).forecast);
   }
 
-  // TODO: здесь удобно завести приватный метод поиска записи по городу
+  private findEntry(city: City): SampleEntry {
+    const entry = this.entries.find((item) => sameCity(item.city, city));
+    if (!entry) throw new Error("Нет данных для этого города");
+    return entry;
+  }
 }
 
 /**
@@ -88,21 +97,38 @@ export class FixtureProvider implements WeatherProvider {
  * вынесите общую часть в приватный метод.
  */
 export class CachedProvider implements WeatherProvider {
-  // TODO: приватные поля: три Map с промисами — для городов, текущей погоды и прогнозов
+  private readonly cities = new Map<string, Promise<City>>();
+  private readonly current = new Map<string, Promise<CurrentWeather>>();
+  private readonly forecasts = new Map<string, Promise<DayForecast[]>>();
 
   constructor(private readonly inner: WeatherProvider) {}
 
   findCity(name: string): Promise<City> {
-    throw new Error("Не реализовано: CachedProvider.findCity");
+    return this.cached(this.cities, name.trim().toLowerCase(), () => this.inner.findCity(name));
   }
 
   getCurrent(city: City): Promise<CurrentWeather> {
-    throw new Error("Не реализовано: CachedProvider.getCurrent");
+    return this.cached(this.current, this.cityKey(city), () => this.inner.getCurrent(city));
   }
 
   getForecast(city: City): Promise<DayForecast[]> {
-    throw new Error("Не реализовано: CachedProvider.getForecast");
+    return this.cached(this.forecasts, this.cityKey(city), () => this.inner.getForecast(city));
   }
 
-  // TODO: приватные методы: ключ города по координатам и общая логика «достать из Map или загрузить»
+  private cityKey(city: City): string {
+    return `${city.latitude},${city.longitude}`;
+  }
+
+  private cached<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+    const existing = cache.get(key);
+    if (existing) return existing;
+
+    // Сохраняем запрос сразу, чтобы параллельные вызовы разделяли один промис.
+    const pending = load().catch((error: unknown) => {
+      cache.delete(key);
+      throw error;
+    });
+    cache.set(key, pending);
+    return pending;
+  }
 }
