@@ -59,7 +59,46 @@ export const HELP_TEXT = [
  * Подсказка: line.trim().split(" ").filter((part) => part !== "").
  */
 export function parseCommand(line: string): Command {
-  throw new Error("Не реализовано: parseCommand");
+  const input = line.trim();
+  if (!input) return { type: "empty" };
+
+  const [first, ...args] = input.split(/\s+/);
+  const type = first.toLowerCase();
+  const argument = args.join(" ");
+  switch (type) {
+    case "add":
+    case "remove":
+    case "city":
+      if (!argument) return { type: "invalid", message: `Укажите город: ${type} Москва` };
+      return { type, name: argument };
+    case "forecast": {
+      if (!argument) return { type, days: DEFAULT_DAYS };
+      const days = Number(argument);
+      if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) {
+        return { type: "invalid", message: `Укажите целое число дней от 1 до ${MAX_DAYS}: forecast 2` };
+      }
+      return { type, days };
+    }
+    case "units": {
+      const unit = argument.toLowerCase();
+      if (unit === "c" || unit === "celsius") return { type, unit: "celsius" };
+      if (unit === "f" || unit === "fahrenheit") return { type, unit: "fahrenheit" };
+      return { type: "invalid", message: "Укажите единицы: units c или units f" };
+    }
+    case "at": {
+      const coordinates = args.length === 2 ? parseCoordinates(args[0], args[1]) : undefined;
+      if (!coordinates) return { type: "invalid", message: "Укажите широту и долготу: at 55.75 37.62" };
+      return { type, coordinates };
+    }
+    case "list":
+    case "show":
+    case "top":
+    case "help":
+    case "exit":
+      return { type };
+    default:
+      return { type: "unknown", input };
+  }
 }
 
 /**
@@ -68,27 +107,28 @@ export function parseCommand(line: string): Command {
  * его main.mts. Благодаря этому приложение можно проверить тестами.
  */
 export class WeatherApp {
-  // TODO: приватные поля: список городов и текущие единицы (сначала "celsius")
+  private savedCities: City[];
+  private currentUnit: TemperatureUnit = "celsius";
 
   /**
-   * @param provider источник данных — приложению неважно, сеть это или образец
-   * @param cities   города, сохранённые с прошлого запуска
+   * `param provider источник данных — приложению неважно, сеть это или образец
+   * `param cities   города, сохранённые с прошлого запуска
    */
   constructor(
     private readonly provider: WeatherProvider,
     cities: readonly City[] = [],
   ) {
-    // TODO: сохраните КОПИЮ массива cities в приватное поле
+    this.savedCities = [...cities];
   }
 
   /** Копия списка городов: изменить внутренний массив снаружи нельзя. */
   get cities(): City[] {
-    throw new Error("Не реализовано: WeatherApp.cities");
+    return [...this.savedCities];
   }
 
   /** Текущие единицы температуры. */
   get unit(): TemperatureUnit {
-    throw new Error("Не реализовано: WeatherApp.unit");
+    return this.currentUnit;
   }
 
   /**
@@ -139,8 +179,115 @@ export class WeatherApp {
    *   unknown  "Неизвестная команда: <input>. Список команд: help"
    */
   async execute(command: Command): Promise<string> {
-    throw new Error("Не реализовано: WeatherApp.execute");
+    try {
+      switch (command.type) {
+        case "add":
+          return await this.add(command.name);
+        case "remove":
+          return this.remove(command.name);
+        case "list":
+          return this.list();
+        case "show":
+          return await this.show();
+        case "top":
+          return await this.top();
+        case "forecast":
+          return await this.forecast(command.days);
+        case "city":
+          return await this.details(await this.provider.findCity(command.name));
+        case "at": {
+          const [latitude, longitude] = command.coordinates;
+          return await this.details({ name: `${latitude}, ${longitude}`, latitude, longitude });
+        }
+        case "units":
+          this.currentUnit = command.unit;
+          return this.unit === "celsius" ? "Единицы: °C" : "Единицы: °F";
+        case "help":
+          return HELP_TEXT;
+        case "exit":
+          return "До встречи!";
+        case "empty":
+          return "";
+        case "invalid":
+          return command.message;
+        case "unknown":
+          return `Неизвестная команда: ${command.input}. Список команд: help`;
+        default:
+          return assertNever(command);
+      }
+    } catch (error) {
+      return describeError(error);
+    }
   }
 
-  // TODO: приватные методы для отдельных команд
+  private async add(name: string): Promise<string> {
+    const city = await this.provider.findCity(name);
+    if (this.savedCities.some((item) => sameCity(item, city))) {
+      return `Уже в списке: ${cityLabel(city)}`;
+    }
+    this.savedCities = addCity(this.savedCities, city);
+    return `Добавлен: ${cityLabel(city)}`;
+  }
+
+  private remove(name: string): string {
+    const target = name.trim().toLowerCase();
+    const city = this.savedCities.find((item) => item.name.trim().toLowerCase() === target);
+    if (!city) return `Нет в списке: ${name}`;
+    this.savedCities = removeCity(this.savedCities, name);
+    return `Удалён: ${city.name}`;
+  }
+
+  private list(): string {
+    if (!this.savedCities.length) return EMPTY_LIST_TEXT;
+    return this.savedCities.map((city, i) => `${i + 1}. ${cityLabel(city)}`).join("\n");
+  }
+
+  private async show(): Promise<string> {
+    if (!this.savedCities.length) return EMPTY_LIST_TEXT;
+    const results = await loadMany(this.savedCities, (city) => this.provider.getCurrent(city));
+    return results.map((result) => {
+      const text = result.status === "ok"
+        ? formatCurrent(result.value, this.unit)
+        : describeError(result.error);
+      return `${cityLabel(result.city)}: ${text}`;
+    }).join("\n");
+  }
+
+  private async top(): Promise<string> {
+    if (!this.savedCities.length) return EMPTY_LIST_TEXT;
+    const results = await loadMany(this.savedCities, (city) => this.provider.getCurrent(city));
+    const items: CityWeather[] = [];
+    const errors: string[] = [];
+    for (const result of results) {
+      if (result.status === "ok") {
+        items.push({ city: result.city, current: result.value });
+      } else {
+        errors.push(`${result.city.name}: ${describeError(result.error)}`);
+      }
+    }
+    const lines = rankByTemperature(items).map(({ city, current }, i) =>
+      `${i + 1}. ${city.name}  ${formatTemperature(current.temperature, this.unit)}`
+    );
+    return [...lines, ...errors].join("\n");
+  }
+
+  private async forecast(days: number): Promise<string> {
+    if (!this.savedCities.length) return EMPTY_LIST_TEXT;
+    const formatter = new CompactFormatter(this.unit);
+    const results = await loadMany(this.savedCities, (city) => this.provider.getForecast(city));
+    return results.map((result) => {
+      if (result.status === "error") return `${cityLabel(result.city)}: ${describeError(result.error)}`;
+      return formatter.format({ city: result.city, days: result.value.slice(0, days) });
+    }).join("\n\n");
+  }
+
+  private async details(city: City): Promise<string> {
+    const [current, days] = await Promise.all([
+      this.provider.getCurrent(city),
+      this.provider.getForecast(city),
+    ]);
+    const card = formatCard(city, current, this.unit);
+    const forecast = new DetailedFormatter(this.unit).format({ city, days });
+    return `${card}\n\n${forecast}`;
+  }
 }
